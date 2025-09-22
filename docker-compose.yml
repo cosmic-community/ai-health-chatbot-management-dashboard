@@ -1,0 +1,94 @@
+# docker-compose.yml
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: health_chatbot_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - health-chatbot-network
+
+  # Redis for caching and sessions
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    networks:
+      - health-chatbot-network
+
+  # Llama 3 8B Medical Model Service
+  llama-service:
+    build: ./llama-service
+    ports:
+      - "8000:8000"
+    environment:
+      - MODEL_NAME=llama3-8b-medical
+      - DEVICE=cuda  # or cpu
+      - MAX_LENGTH=512
+      - TEMPERATURE=0.3
+    volumes:
+      - ./models:/app/models
+    networks:
+      - health-chatbot-network
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # Rasa NLU/Core Service
+  rasa-server:
+    build: ./rasa-service
+    ports:
+      - "5005:5005"
+    volumes:
+      - ./rasa-service/models:/app/models
+      - ./rasa-service/data:/app/data
+    environment:
+      - MODEL_PATH=/app/models
+      - RASA_TELEMETRY_ENABLED=false
+    networks:
+      - health-chatbot-network
+    depends_on:
+      - postgres
+      - redis
+
+  # Next.js Dashboard Application
+  dashboard:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:password123@postgres:5432/health_chatbot_db
+      - COSMIC_BUCKET_SLUG=ai-health-chatbot-for-diease-awareness-production
+      - COSMIC_READ_KEY=44tk3BWyGE62I39BGDvwqPZ5X1naUf0UvKCBnC0TrBe3DL7nw5
+      - COSMIC_WRITE_KEY=your-cosmic-write-key-here
+      - LLAMA_API_ENDPOINT=http://llama-service:8000
+      - RASA_API_ENDPOINT=http://rasa-server:5005
+      - REDIS_URL=redis://redis:6379
+      - NEXTAUTH_SECRET=your-nextauth-secret-here
+      - NEXTAUTH_URL=http://localhost:3000
+    depends_on:
+      - postgres
+      - redis
+      - llama-service
+      - rasa-server
+    networks:
+      - health-chatbot-network
+
+volumes:
+  postgres_data:
+
+networks:
+  health-chatbot-network:
+    driver: bridge
